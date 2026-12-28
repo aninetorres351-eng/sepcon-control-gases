@@ -250,6 +250,178 @@
         }
       },
       "required": ["active"]
+    },
+    "ManagedUser": {
+      "title": "ManagedUser",
+      "description": "Perfil operativo de usuario gestionado por el administrador principal de SEPCON.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "cargo": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "sede": {
+          "type": "string",
+          "enum": ["MALVINAS", "LIMA", "PUCALLPA"]
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["ADMINISTRADOR", "ALMACENERO"]
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "authMethod": {
+          "type": "string",
+          "enum": ["PASSWORD", "GOOGLE"]
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "fullName",
+        "cargo",
+        "sede",
+        "email",
+        "role",
+        "active",
+        "authMethod",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BottleAdjunto": {
+      "title": "BottleAdjunto",
+      "description": "Archivo adjunto (foto comprimida JPEG < 120 KB, PDF hasta 800 KB o enlace externo) guardado bajo demanda en la subcolección adjuntos de una botella.",
+      "type": "object",
+      "properties": {
+        "bottleId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "numBot": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "tipoArchivo": {
+          "type": "string",
+          "enum": ["IMAGE", "PDF", "URL"]
+        },
+        "nombreArchivo": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "mimeType": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "sizeBytes": {
+          "type": "number"
+        },
+        "grNumero": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "documentoUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "contenidoBase64": {
+          "type": "string",
+          "maxLength": 720000
+        },
+        "chunkCount": {
+          "type": "number"
+        },
+        "observaciones": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "bottleId",
+        "numBot",
+        "tipoArchivo",
+        "nombreArchivo",
+        "mimeType",
+        "sizeBytes",
+        "grNumero",
+        "documentoUrl",
+        "contenidoBase64",
+        "chunkCount",
+        "observaciones",
+        "ownerId",
+        "createdAt"
+      ]
+    },
+    "AdjuntoChunk": {
+      "title": "AdjuntoChunk",
+      "description": "Fragmento base64 para PDFs entre 520 KB y 800 KB que exceden el límite de 1 MiB por documento en Firestore.",
+      "type": "object",
+      "properties": {
+        "index": {
+          "type": "number"
+        },
+        "data": {
+          "type": "string",
+          "maxLength": 600000
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["index", "data", "ownerId", "createdAt"]
     }
   },
   "firestore": {
@@ -257,9 +429,17 @@
       "schema": { "$ref": "#/entities/Bottle" },
       "description": "Inventario maestro de botellas de gases en Malvinas, Lima y Pucallpa."
     },
+    "/bottles/{bottleId}/adjuntos/{adjuntoId}": {
+      "schema": { "$ref": "#/entities/BottleAdjunto" },
+      "description": "Subcolección bajo demanda de fotos comprimidas, PDFs (<= 800 KB) y enlaces de Drive/OneDrive."
+    },
+    "/bottles/{bottleId}/adjuntos/{adjuntoId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/AdjuntoChunk" },
+      "description": "Partes base64 para PDFs grandes (520–800 KB) sin exceder 1 MiB por documento."
+    },
     "/movements/{movementId}": {
       "schema": { "$ref": "#/entities/Movement" },
-      "description": "Historial trazable de movimientos con enlaces a Guías de Remisión y fotos adjuntas."
+      "description": "Historial trazable ligero de movimientos con enlaces a Guías de Remisión."
     },
     "/settings/{userId}": {
       "schema": { "$ref": "#/entities/UserSettings" },
@@ -268,6 +448,10 @@
     "/admins/{adminId}": {
       "schema": { "$ref": "#/entities/AdminMarker" },
       "description": "Registro de administradores autorizados del almacén."
+    },
+    "/managedUsers/{userId}": {
+      "schema": { "$ref": "#/entities/ManagedUser" },
+      "description": "Directorio de cuentas de usuario administradas (acceso restringido a administradores principales o propio usuario)."
     }
   }
 }

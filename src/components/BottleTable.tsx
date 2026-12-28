@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   ArrowUpDown,
+  Paperclip,
   Pencil,
   RotateCcw,
   Send,
@@ -39,6 +40,7 @@ interface BottleTableProps {
   onToggleSelectAll: (ids: string[]) => void;
   onDispatchSingle: (bottle: BottleRecord) => void;
   onReturnToMalvinas: (bottle: BottleRecord) => void;
+  onOpenAttachments: (bottle: BottleRecord) => void;
   onEdit: (bottle: BottleRecord) => void;
   onDelete: (bottle: BottleRecord) => void;
 }
@@ -51,6 +53,7 @@ export function BottleTable({
   onToggleSelectAll,
   onDispatchSingle,
   onReturnToMalvinas,
+  onOpenAttachments,
   onEdit,
   onDelete,
 }: BottleTableProps) {
@@ -357,6 +360,17 @@ export function BottleTable({
                           Reingresar
                         </button>
                       )}
+
+                      <button
+                        type="button"
+                        onClick={() => onOpenAttachments(bottle)}
+                        aria-label={`Ver Guía o Foto de ${bottle.numBot}`}
+                        title="Ver Guía / Foto (carga bajo demanda)"
+                        className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md bg-sky-50 border border-sky-200 text-sky-900 text-[11px] font-semibold hover:bg-sky-100 transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <Paperclip className="w-3 h-3" />
+                        Guía / Foto
+                      </button>
 
                       <button
                         type="button"

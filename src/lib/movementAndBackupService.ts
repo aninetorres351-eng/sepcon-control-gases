@@ -31,6 +31,7 @@ import {
   type BottleRecord,
   type MovementRecord,
 } from '../types';
+import { compressGuideImage } from './adjuntoService';
 import { buildValidDocId, getTodayIsoDate, sanitizeNumBot } from './bottleService';
 import { db, handleFirestoreError } from './firebase';
 
@@ -58,54 +59,8 @@ export function isValidUrlOrEmpty(raw: string): boolean {
 }
 
 export async function compressImageFileToDataUrl(file: File): Promise<string> {
-  const readerDataUrl = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') resolve(reader.result);
-      else reject(new Error('No se pudo leer la imagen.'));
-    };
-    reader.onerror = () => reject(new Error('No se pudo leer el archivo de imagen.'));
-    reader.readAsDataURL(file);
-  });
-
-  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-    const el = new Image();
-    el.onload = () => resolve(el);
-    el.onerror = () => reject(new Error('Formato de imagen no válido.'));
-    el.src = readerDataUrl;
-  });
-
-  const maxDim = 760;
-  let width = img.width;
-  let height = img.height;
-  if (width > maxDim || height > maxDim) {
-    if (width >= height) {
-      height = Math.round((height * maxDim) / width);
-      width = maxDim;
-    } else {
-      width = Math.round((width * maxDim) / height);
-      height = maxDim;
-    }
-  }
-
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, width);
-  canvas.height = Math.max(1, height);
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('No se pudo procesar la imagen.');
-  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-
-  // Try progressive compression until safely under Firestore rules limit (140,000 chars)
-  for (const quality of [0.72, 0.56, 0.42, 0.3]) {
-    const out = canvas.toDataURL('image/jpeg', quality);
-    if (out.length <= MOVEMENT_LIMITS.fotoData) {
-      return out;
-    }
-  }
-
-  throw new Error(
-    'La imagen sigue siendo demasiado pesada. Intenta con una foto más pequeña o pega un enlace URL.',
-  );
+  const result = await compressGuideImage(file);
+  return result.dataUrl;
 }
 
 export function subscribeMovements(

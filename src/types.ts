@@ -30,6 +30,7 @@ export enum FolderTab {
   PUCALLPA = 'PUCALLPA',
   CONSOLIDADO = 'CONSOLIDADO',
   GERENCIAL = 'GERENCIAL',
+  USUARIOS = 'USUARIOS',
 }
 
 export enum OperationType {
@@ -186,6 +187,38 @@ export const BLUEPRINT_PATTERNS = {
 } as const;
 
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'aninetorres351@gmail.com';
+export const PRIMARY_ADMIN_EMAILS = [
+  'aninetorres351@gmail.com',
+  'ltorresvargas41@gmail.com',
+] as const;
+
+export enum UserRole {
+  ADMINISTRADOR = 'ADMINISTRADOR',
+  ALMACENERO = 'ALMACENERO',
+}
+
+export interface ManagedUserRecord {
+  uid: string;
+  fullName: string;
+  cargo: string;
+  sede: UbicacionType;
+  email: string;
+  role: UserRole;
+  active: boolean;
+  authMethod: 'PASSWORD' | 'GOOGLE';
+  createdBy: string;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export interface CreateManagedUserInput {
+  fullName: string;
+  cargo: string;
+  sede: UbicacionType;
+  email: string;
+  initialPassword: string;
+  role: UserRole;
+}
 
 export interface BottleRecord {
   id: string;
@@ -264,10 +297,42 @@ export enum MovementType {
 
 export const MOVEMENT_LIMITS = {
   documentoUrl: 500,
-  fotoData: 140000,
+  fotoData: 170000,
   grNumero: 60,
   observaciones: 300,
 } as const;
+
+export const ADJUNTO_LIMITS = {
+  maxImageWidth: 1000,
+  defaultImageQuality: 0.65,
+  maxImageBytes: 120 * 1024, // 120 KB (122,880 bytes)
+  maxPdfBytes: 800 * 1024, // 800 KB (819,200 bytes)
+  inlinePdfBase64Max: 700000, // ~512 KB raw PDF fits cleanly in single Firestore doc
+  chunkBase64Size: 550000, // ~400 KB raw per chunk doc (safe under 1 MiB limit)
+  nombreArchivo: 160,
+  documentoUrl: 500,
+  grNumero: 60,
+  observaciones: 300,
+} as const;
+
+export type AdjuntoFileType = 'IMAGE' | 'PDF' | 'URL';
+
+export interface BottleAdjuntoRecord {
+  id: string;
+  bottleId: string;
+  numBot: string;
+  tipoArchivo: AdjuntoFileType;
+  nombreArchivo: string;
+  mimeType: string;
+  sizeBytes: number;
+  grNumero: string;
+  documentoUrl: string;
+  contenidoBase64: string;
+  chunkCount: number;
+  observaciones: string;
+  ownerId: string;
+  createdAt: Timestamp | null;
+}
 
 export interface MovementRecord {
   id: string;

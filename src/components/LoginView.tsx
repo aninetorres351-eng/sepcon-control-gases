@@ -1,30 +1,61 @@
-import { useState } from 'react';
-import { ShieldCheck, ArrowRight, Loader2, Boxes } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+import {
+  ArrowRight,
+  Boxes,
+  Eye,
+  EyeOff,
+  Loader2,
+  Lock,
+  Mail,
+  ShieldCheck,
+} from 'lucide-react';
 
 interface LoginViewProps {
-  onSignIn: () => Promise<void>;
+  onSignInGoogle: () => Promise<void>;
+  onSignInEmail: (email: string, password: string) => Promise<void>;
   errorMessage: string | null;
 }
 
 const HERO_IMAGE_PATH = '/src/assets/images/sepcon_warehouse_hero_1798474413140.jpg';
 
-export function LoginView({ onSignIn, errorMessage }: LoginViewProps) {
-  const [loading, setLoading] = useState(false);
+export function LoginView({
+  onSignInGoogle,
+  onSignInEmail,
+  errorMessage,
+}: LoginViewProps) {
+  const [googleLoading, setGoogleLoading] = useState(false);
+  const [emailLoading, setEmailLoading] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
 
-  const handleClick = async () => {
-    setLoading(true);
+  const busy = googleLoading || emailLoading;
+
+  const handleGoogleClick = async () => {
+    setGoogleLoading(true);
     try {
-      await onSignIn();
+      await onSignInGoogle();
     } finally {
-      setLoading(false);
+      setGoogleLoading(false);
+    }
+  };
+
+  const handleEmailSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!email.trim() || !password) return;
+    setEmailLoading(true);
+    try {
+      await onSignInEmail(email.trim(), password);
+    } finally {
+      setEmailLoading(false);
     }
   };
 
   return (
     <div className="min-h-screen w-full grid lg:grid-cols-12 bg-white">
       {/* Left Visual Industrial Panel */}
-      <div className="relative lg:col-span-7 min-h-[280px] lg:min-h-screen bg-[#061529] overflow-hidden flex flex-col justify-between p-8 lg:p-14">
+      <div className="relative lg:col-span-7 min-h-[260px] lg:min-h-screen bg-[#061529] overflow-hidden flex flex-col justify-between p-8 lg:p-14">
         {!imgFailed && (
           <img
             src={HERO_IMAGE_PATH}
@@ -48,7 +79,7 @@ export function LoginView({ onSignIn, errorMessage }: LoginViewProps) {
           </span>
         </div>
 
-        <div className="relative z-10 max-w-xl mt-12 lg:mt-0">
+        <div className="relative z-10 max-w-xl mt-10 lg:mt-0">
           <p className="text-xs font-medium tracking-wide text-sky-200 mb-3">
             Gestión de Almacenes · Logística de Gases Industriales
           </p>
@@ -79,14 +110,14 @@ export function LoginView({ onSignIn, errorMessage }: LoginViewProps) {
       </div>
 
       {/* Right Authentication Panel */}
-      <div className="lg:col-span-5 flex flex-col justify-center px-8 py-12 sm:px-14 bg-white">
+      <div className="lg:col-span-5 flex flex-col justify-center px-8 py-10 sm:px-14 bg-white">
         <div className="max-w-sm w-full mx-auto">
-          <h2 className="text-2xl font-bold text-[#0B2545] tracking-tight mb-2">
+          <h2 className="text-2xl font-bold text-[#0B2545] tracking-tight mb-1.5">
             Ingreso al Sistema
           </h2>
-          <p className="text-sm text-slate-600 mb-8 leading-relaxed">
-            Accede con tu cuenta Google corporativa para consultar stock, registrar ingresos y
-            gestionar despachos en tiempo real.
+          <p className="text-sm text-slate-600 mb-6 leading-relaxed">
+            Accede con tu cuenta de Google o con el usuario y contraseña asignados por el
+            administrador.
           </p>
 
           {errorMessage && (
@@ -95,13 +126,14 @@ export function LoginView({ onSignIn, errorMessage }: LoginViewProps) {
             </div>
           )}
 
+          {/* Primary Google Sign-In */}
           <button
             type="button"
-            disabled={loading}
-            onClick={() => void handleClick()}
-            className="w-full inline-flex items-center justify-center gap-3 px-5 py-3.5 rounded-lg bg-[#0B2545] text-white text-sm font-semibold hover:bg-[#13315C] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0B2545] transition-colors disabled:opacity-60 cursor-pointer"
+            disabled={busy}
+            onClick={() => void handleGoogleClick()}
+            className="w-full inline-flex items-center justify-center gap-3 px-5 py-3 rounded-lg bg-[#0B2545] text-white text-sm font-semibold hover:bg-[#13315C] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0B2545] transition-colors disabled:opacity-60 cursor-pointer"
           >
-            {loading ? (
+            {googleLoading ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
                 Conectando...
@@ -120,11 +152,92 @@ export function LoginView({ onSignIn, errorMessage }: LoginViewProps) {
             )}
           </button>
 
-          <div className="mt-8 pt-6 border-t border-slate-100 flex items-start gap-3">
+          {/* Divider */}
+          <div className="my-5 flex items-center gap-3">
+            <div className="flex-1 h-px bg-slate-200" />
+            <span className="text-[11px] font-medium text-slate-400 uppercase tracking-wide whitespace-nowrap">
+              o ingresa con tu cuenta
+            </span>
+            <div className="flex-1 h-px bg-slate-200" />
+          </div>
+
+          {/* Email / Password Form */}
+          <form onSubmit={(e) => void handleEmailSubmit(e)} className="space-y-3.5">
+            <div>
+              <label
+                htmlFor="login-email"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                Usuario / Correo electrónico
+              </label>
+              <div className="relative">
+                <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="login-email"
+                  type="email"
+                  autoComplete="email"
+                  required
+                  disabled={busy}
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="usuario@sepcon.net"
+                  className="w-full pl-9 pr-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0B2545]/15 focus:border-[#0B2545] disabled:bg-slate-50"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="login-password"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                Contraseña
+              </label>
+              <div className="relative">
+                <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="login-password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  required
+                  disabled={busy}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full pl-9 pr-10 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0B2545]/15 focus:border-[#0B2545] disabled:bg-slate-50"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={busy}
+              className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-slate-100 border border-slate-300 text-[#0B2545] text-sm font-bold hover:bg-slate-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0B2545] transition-colors disabled:opacity-60 cursor-pointer"
+            >
+              {emailLoading ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Validando acceso...
+                </>
+              ) : (
+                'Iniciar sesión'
+              )}
+            </button>
+          </form>
+
+          <div className="mt-7 pt-5 border-t border-slate-100 flex items-start gap-3">
             <ShieldCheck className="w-4 h-4 text-[#0B2545] shrink-0 mt-0.5" />
             <p className="text-xs text-slate-500 leading-relaxed">
               Los registros quedan almacenados de forma persistente y protegidos mediante
-              autenticación verificada en la nube.
+              autenticación verificada en Firebase.
             </p>
           </div>
         </div>

@@ -501,7 +501,7 @@ export async function exportFolderToExcel(
   }
 
   const folderLabelMap: Record<
-    Exclude<FolderTab, FolderTab.CONSOLIDADO | FolderTab.GERENCIAL>,
+    Exclude<FolderTab, FolderTab.CONSOLIDADO | FolderTab.GERENCIAL | FolderTab.USUARIOS>,
     { tab: string; title: string; file: string }
   > = {
     [FolderTab.MALVINAS]: {
@@ -520,6 +520,10 @@ export async function exportFolderToExcel(
       file: `SEPCON_Despachados_Pucallpa_${dateTag}.xlsx`,
     },
   };
+
+  if (scope === FolderTab.USUARIOS) {
+    return;
+  }
 
   const info = folderLabelMap[scope];
   const filtered = allBottles.filter((b) => b.ubicacion === (scope as unknown as UbicacionType));

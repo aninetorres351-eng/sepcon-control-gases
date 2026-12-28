@@ -53,6 +53,7 @@ const MOVEMENT_BADGE: Record<MovementType, { label: string; cls: string }> = {
 interface MovementHistoryPanelProps {
   bottles: BottleRecord[];
   movements: MovementRecord[];
+  onOpenBottleAttachments: (bottle: BottleRecord) => void;
   onCreateAttachmentRecord: (
     bottle: BottleRecord,
     data: { grNumero: string; documentoUrl: string; fotoData: string; observaciones: string },
@@ -66,6 +67,7 @@ interface MovementHistoryPanelProps {
 export function MovementHistoryPanel({
   bottles,
   movements,
+  onOpenBottleAttachments,
   onCreateAttachmentRecord,
   onUpdateMovementAttachments,
 }: MovementHistoryPanelProps) {
@@ -98,9 +100,14 @@ export function MovementHistoryPanel({
   }, [movements, filterType, filterTerm]);
 
   const openNewAttachment = () => {
+    const first = bottles[0];
+    if (first) {
+      onOpenBottleAttachments(first);
+      return;
+    }
     setEditingMovement(null);
-    setSelectedBottleId(bottles[0]?.id ?? '');
-    setGrNumero(bottles[0]?.grSalidaMalvinas || bottles[0]?.grIngresoObra || '');
+    setSelectedBottleId('');
+    setGrNumero('');
     setDocumentoUrl('');
     setFotoData('');
     setObservaciones('');
@@ -330,9 +337,15 @@ export function MovementHistoryPanel({
                         </button>
                         <button
                           type="button"
-                          onClick={() => openEditAttachment(m)}
-                          title="Adjuntar o editar GR / foto"
-                          className="p-1.5 rounded text-slate-500 hover:text-blue-950 hover:bg-slate-200/70 cursor-pointer"
+                          onClick={() => {
+                            const matched = bottles.find(
+                              (b) => b.id === m.bottleId || b.numBot.toUpperCase() === m.numBot.toUpperCase(),
+                            );
+                            if (matched) onOpenBottleAttachments(matched);
+                            else openEditAttachment(m);
+                          }}
+                          title="Ver o adjuntar GR / Foto (subcolección bajo demanda)"
+                          className="p-1.5 rounded text-sky-700 hover:text-blue-950 hover:bg-sky-100 cursor-pointer"
                         >
                           <Paperclip className="w-3.5 h-3.5" />
                         </button>
@@ -555,7 +568,7 @@ export function MovementHistoryPanel({
 
               <div>
                 <label className="block font-semibold text-blue-950 mb-1">
-                  Foto de la Guía o Cilindro (se comprime automáticamente)
+                  Foto de la Guía o Cilindro (auto-compresión JPEG máx. 1000 px, 65%, &lt; 120 KB)
                 </label>
                 <input
                   ref={fileRef}

@@ -31,14 +31,38 @@ service cloud.firestore {
       return resource.data;
     }
 
-    function isBootstrappedAdmin() {
+    // Primary admins: STRICTLY require email_verified == true
+    function isPrimaryAdmin() {
       return isVerified()
-        && request.auth.token.email == 'aninetorres351@gmail.com';
+        && request.auth.token.email in [
+          'aninetorres351@gmail.com',
+          'ltorresvargas41@gmail.com'
+        ];
+    }
+
+    function hasManagedProfile() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/managedUsers/$(request.auth.uid));
+    }
+
+    function isActiveManagedUser() {
+      return hasManagedProfile()
+        && get(/databases/$(database)/documents/managedUsers/$(request.auth.uid)).data.active == true;
+    }
+
+    function isActiveManagedAdmin() {
+      return isActiveManagedUser()
+        && get(/databases/$(database)/documents/managedUsers/$(request.auth.uid)).data.role == 'ADMINISTRADOR';
     }
 
     function isAdmin() {
-      return isBootstrappedAdmin()
+      return isPrimaryAdmin()
+        || isActiveManagedAdmin()
         || (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isWarehouseAuthorized() {
+      return isPrimaryAdmin() || isActiveManagedUser() || isVerified();
     }
 
     function isValidOptionalString(val, maxLen) {
@@ -57,7 +81,7 @@ service cloud.firestore {
 
     function isValidFotoOrEmpty(val) {
       return val is string
-        && val.size() <= 140000
+        && val.size() <= 170000
         && (
           val == ''
           || val.matches('^https?://.*')
@@ -65,9 +89,18 @@ service cloud.firestore {
         );
     }
 
+    function isValidAdjuntoBase64(val, tipoArchivo) {
+      return val is string
+        && val.size() <= 720000
+        && (
+          val == ''
+          || (tipoArchivo == 'IMAGE' && val.size() <= 170000 && val.matches('^data:image/(jpeg|jpg|png|webp);base64,.*'))
+          || (tipoArchivo == 'PDF' && val.matches('^data:application/pdf;base64,.*'))
+        );
+    }
+
     // ------------------------------------------------------------------
     // Domain validation blueprint: Bottle
-    // Synced verbatim with firebase-blueprint.json
     // ------------------------------------------------------------------
     function hasExactBottleKeys(data) {
       let keys = [
@@ -223,6 +256,108 @@ service cloud.firestore {
     }
 
     // ------------------------------------------------------------------
+    // Domain validation blueprint: BottleAdjunto & AdjuntoChunk
+    // ------------------------------------------------------------------
+    function hasExactAdjuntoKeys(data) {
+      let keys = [
+        'bottleId',
+        'numBot',
+        'tipoArchivo',
+        'nombreArchivo',
+        'mimeType',
+        'sizeBytes',
+        'grNumero',
+        'documentoUrl',
+        'contenidoBase64',
+        'chunkCount',
+        'observaciones',
+        'ownerId',
+        'createdAt'
+      ];
+      return data.keys().hasAll(keys) && data.keys().hasOnly(keys);
+    }
+
+    function isValidAdjunto(data, bottleId) {
+      return hasExactAdjuntoKeys(data)
+        && data.bottleId == bottleId
+        && isValidId(data.bottleId)
+        && isValidNonEmptyString(data.numBot, 1, 50)
+        && data.tipoArchivo in ['IMAGE', 'PDF', 'URL']
+        && isValidOptionalString(data.nombreArchivo, 160)
+        && isValidOptionalString(data.mimeType, 80)
+        && data.sizeBytes is int
+        && data.sizeBytes >= 0
+        && data.sizeBytes <= 819200
+        && isValidOptionalString(data.grNumero, 60)
+        && isValidUrlOrEmpty(data.documentoUrl, 500)
+        && isValidAdjuntoBase64(data.contenidoBase64, data.tipoArchivo)
+        && data.chunkCount is int
+        && data.chunkCount >= 0
+        && data.chunkCount <= 4
+        && (
+          (data.tipoArchivo == 'IMAGE' && data.sizeBytes <= 122880 && data.chunkCount == 0)
+          || (data.tipoArchivo == 'URL' && data.documentoUrl.size() >= 8 && data.contenidoBase64 == '' && data.chunkCount == 0)
+          || (data.tipoArchivo == 'PDF' && data.sizeBytes <= 819200)
+        )
+        && isValidOptionalString(data.observaciones, 300)
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp;
+    }
+
+    function hasExactChunkKeys(data) {
+      let keys = ['index', 'data', 'ownerId', 'createdAt'];
+      return data.keys().hasAll(keys) && data.keys().hasOnly(keys);
+    }
+
+    function isValidAdjuntoChunk(data) {
+      return hasExactChunkKeys(data)
+        && data.index is int
+        && data.index >= 0
+        && data.index <= 4
+        && data.data is string
+        && data.data.size() >= 1
+        && data.data.size() <= 600000
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp;
+    }
+
+    // ------------------------------------------------------------------
+    // Domain validation blueprint: ManagedUser
+    // ------------------------------------------------------------------
+    function hasExactManagedUserKeys(data) {
+      let keys = [
+        'uid',
+        'fullName',
+        'cargo',
+        'sede',
+        'email',
+        'role',
+        'active',
+        'authMethod',
+        'createdBy',
+        'createdAt',
+        'updatedAt'
+      ];
+      return data.keys().hasAll(keys) && data.keys().hasOnly(keys);
+    }
+
+    function isValidManagedUser(data, userId) {
+      return hasExactManagedUserKeys(data)
+        && data.uid == userId
+        && isValidId(data.uid)
+        && isValidNonEmptyString(data.fullName, 2, 100)
+        && isValidNonEmptyString(data.cargo, 2, 80)
+        && data.sede in ['MALVINAS', 'LIMA', 'PUCALLPA']
+        && isValidNonEmptyString(data.email, 3, 120)
+        && data.role in ['ADMINISTRADOR', 'ALMACENERO']
+        && data.active is bool
+        && data.authMethod in ['PASSWORD', 'GOOGLE']
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ------------------------------------------------------------------
     // Domain validation blueprint: UserSettings
     // ------------------------------------------------------------------
     function isValidSettings(data, userId) {
@@ -248,14 +383,22 @@ service cloud.firestore {
     // Collection: /bottles/{bottleId}
     // ------------------------------------------------------------------
     match /bottles/{bottleId} {
-      allow get: if isVerified()
+      allow get: if isWarehouseAuthorized()
         && isValidId(bottleId)
-        && (existing().ownerId == request.auth.uid || isAdmin());
+        && (
+          existing().ownerId == request.auth.uid
+          || isActiveManagedUser()
+          || isAdmin()
+        );
 
-      allow list: if isVerified()
-        && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow list: if isWarehouseAuthorized()
+        && (
+          resource.data.ownerId == request.auth.uid
+          || isActiveManagedUser()
+          || isAdmin()
+        );
 
-      allow create: if isVerified()
+      allow create: if isWarehouseAuthorized()
         && isValidId(bottleId)
         && isValidBottle(incoming())
         && incoming().ownerId == request.auth.uid
@@ -266,13 +409,17 @@ service cloud.firestore {
           || incoming().fechaDespacho == request.time
         );
 
-      allow update: if isVerified()
+      allow update: if isWarehouseAuthorized()
         && isValidId(bottleId)
         && isValidBottle(incoming())
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().item == existing().item
-        && (existing().ownerId == request.auth.uid || isAdmin())
+        && (
+          existing().ownerId == request.auth.uid
+          || isActiveManagedUser()
+          || isAdmin()
+        )
         && (
           isDispatchAction()
           || isReturnToMalvinasAction()
@@ -280,35 +427,118 @@ service cloud.firestore {
           || (isAdmin() && incoming().updatedAt == request.time)
         );
 
-      allow delete: if isVerified()
+      allow delete: if isWarehouseAuthorized()
         && isValidId(bottleId)
         && (existing().ownerId == request.auth.uid || isAdmin());
+
+      // Subcollection: /bottles/{bottleId}/adjuntos/{adjuntoId}
+      // On-demand storage for compressed photos (< 120 KB), PDFs (<= 800 KB) and Drive URLs
+      match /adjuntos/{adjuntoId} {
+        allow get: if isWarehouseAuthorized()
+          && isValidId(bottleId)
+          && isValidId(adjuntoId)
+          && (
+            existing().ownerId == request.auth.uid
+            || isActiveManagedUser()
+            || isAdmin()
+          );
+
+        allow list: if isWarehouseAuthorized()
+          && isValidId(bottleId)
+          && (
+            resource.data.ownerId == request.auth.uid
+            || isActiveManagedUser()
+            || isAdmin()
+          );
+
+        allow create: if isWarehouseAuthorized()
+          && isValidId(bottleId)
+          && isValidId(adjuntoId)
+          && isValidAdjunto(incoming(), bottleId)
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time;
+
+        allow update: if false;
+
+        allow delete: if isWarehouseAuthorized()
+          && isValidId(bottleId)
+          && isValidId(adjuntoId)
+          && (
+            existing().ownerId == request.auth.uid
+            || isActiveManagedUser()
+            || isAdmin()
+          );
+
+        // Optional chunks for PDFs between 520 KB and 800 KB (base64 > 720 KB)
+        match /chunks/{chunkId} {
+          allow get, list: if isWarehouseAuthorized()
+            && isValidId(bottleId)
+            && isValidId(adjuntoId)
+            && (
+              resource.data.ownerId == request.auth.uid
+              || isActiveManagedUser()
+              || isAdmin()
+            );
+
+          allow create: if isWarehouseAuthorized()
+            && isValidId(bottleId)
+            && isValidId(adjuntoId)
+            && isValidId(chunkId)
+            && isValidAdjuntoChunk(incoming())
+            && incoming().ownerId == request.auth.uid
+            && incoming().createdAt == request.time;
+
+          allow update: if false;
+
+          allow delete: if isWarehouseAuthorized()
+            && isValidId(bottleId)
+            && isValidId(adjuntoId)
+            && isValidId(chunkId)
+            && (
+              existing().ownerId == request.auth.uid
+              || isActiveManagedUser()
+              || isAdmin()
+            );
+        }
+      }
     }
 
     // ------------------------------------------------------------------
     // Collection: /movements/{movementId}
     // ------------------------------------------------------------------
     match /movements/{movementId} {
-      allow get: if isVerified()
+      allow get: if isWarehouseAuthorized()
         && isValidId(movementId)
-        && (existing().ownerId == request.auth.uid || isAdmin());
+        && (
+          existing().ownerId == request.auth.uid
+          || isActiveManagedUser()
+          || isAdmin()
+        );
 
-      allow list: if isVerified()
-        && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow list: if isWarehouseAuthorized()
+        && (
+          resource.data.ownerId == request.auth.uid
+          || isActiveManagedUser()
+          || isAdmin()
+        );
 
-      allow create: if isVerified()
+      allow create: if isWarehouseAuthorized()
         && isValidId(movementId)
         && isValidMovement(incoming())
         && incoming().ownerId == request.auth.uid
         && incoming().createdAt == request.time;
 
-      allow update: if isVerified()
+      allow update: if isWarehouseAuthorized()
         && isValidId(movementId)
         && isValidMovement(incoming())
         && incoming().ownerId == existing().ownerId
         && incoming().bottleId == existing().bottleId
         && incoming().createdAt == existing().createdAt
-        && (existing().ownerId == request.auth.uid || isAdmin())
+        && (
+          existing().ownerId == request.auth.uid
+          || isActiveManagedUser()
+          || isAdmin()
+        )
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'grNumero',
           'documentoUrl',
@@ -316,25 +546,62 @@ service cloud.firestore {
           'observaciones'
         ]);
 
-      allow delete: if isVerified()
+      allow delete: if isWarehouseAuthorized()
         && isValidId(movementId)
         && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // ------------------------------------------------------------------
+    // Collection: /managedUsers/{userId}
+    // Strict PII isolation: only Primary Admins or own profile read
+    // ------------------------------------------------------------------
+    match /managedUsers/{userId} {
+      allow get: if isSignedIn()
+        && isValidId(userId)
+        && (isPrimaryAdmin() || request.auth.uid == userId);
+
+      allow list: if isPrimaryAdmin();
+
+      allow create: if isPrimaryAdmin()
+        && isValidId(userId)
+        && isValidManagedUser(incoming(), userId)
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isPrimaryAdmin()
+        && isValidId(userId)
+        && isValidManagedUser(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'fullName',
+          'cargo',
+          'sede',
+          'role',
+          'active',
+          'updatedAt'
+        ]);
+
+      allow delete: if isPrimaryAdmin() && isValidId(userId);
     }
 
     // ------------------------------------------------------------------
     // Collection: /settings/{userId}
     // ------------------------------------------------------------------
     match /settings/{userId} {
-      allow get: if isVerified()
+      allow get: if isWarehouseAuthorized()
         && isValidId(userId)
         && request.auth.uid == userId;
 
-      allow create: if isVerified()
+      allow create: if isWarehouseAuthorized()
         && isValidId(userId)
         && request.auth.uid == userId
         && isValidSettings(incoming(), userId);
 
-      allow update: if isVerified()
+      allow update: if isWarehouseAuthorized()
         && isValidId(userId)
         && request.auth.uid == userId
         && isValidSettings(incoming(), userId)
@@ -346,12 +613,11 @@ service cloud.firestore {
 
     // ------------------------------------------------------------------
     // Collection: /admins/{adminId}
-    // Read-only for self/admin; managed strictly outside client SDK
     // ------------------------------------------------------------------
     match /admins/{adminId} {
       allow get: if isVerified()
         && isValidId(adminId)
-        && (request.auth.uid == adminId || isAdmin());
+        && (request.auth.uid == adminId || isPrimaryAdmin());
       allow list, create, update, delete: if false;
     }
   }

@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   onAuthStateChanged,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
   type User,
 } from 'firebase/auth';
 import {
+  AlertCircle,
   BarChart3,
   Boxes,
   CheckCircle2,
@@ -13,6 +15,7 @@ import {
   FileSpreadsheet,
   FileText,
   FolderOpen,
+  KeyRound,
   Layers,
   Loader2,
   LogOut,
@@ -23,11 +26,10 @@ import {
   Truck,
   Upload,
   UploadCloud,
+  Users,
   X,
-  AlertCircle,
 } from 'lucide-react';
 import {
-  BOOTSTRAPPED_ADMIN_EMAIL,
   DEFAULT_PROVIDERS,
   ESTADO_OPTIONS,
   EstadoCargaType,
@@ -38,11 +40,15 @@ import {
   PROPIETARIO_OPTIONS,
   PropietarioType,
   UbicacionType,
+  UserRole,
+  type AdjuntoFileType,
   type BackupPayload,
+  type BottleAdjuntoRecord,
   type BottleFormInput,
   type BottleRecord,
   type DispatchInput,
   type ImportRowCandidate,
+  type ManagedUserRecord,
   type MovementRecord,
 } from './types';
 import { auth, googleProvider } from './lib/firebase';
@@ -73,6 +79,15 @@ import { ExecutiveDashboard } from './components/ExecutiveDashboard';
 import { ExecutivePdfModal } from './components/ExecutivePdfModal';
 import { MovementHistoryPanel } from './components/MovementHistoryPanel';
 import { RestoreBackupModal } from './components/RestoreBackupModal';
+import { ChangePasswordModal } from './components/ChangePasswordModal';
+import { UserManagementView } from './components/UserManagementView';
+import { BottleAttachmentsModal } from './components/BottleAttachmentsModal';
+import { estimateDataUrlBytes, saveBottleAdjunto } from './lib/adjuntoService';
+import {
+  getAuthLoginErrorMessage,
+  getMyManagedProfile,
+  isPrimaryAdminEmail,
+} from './lib/userManagementService';
 import {
   downloadJsonBackup,
   recordMovement,
@@ -115,12 +130,19 @@ const FOLDER_META: Record<
     shortLabel: 'Gerencial',
     subtitle: 'Indicadores ejecutivos, gráficos y alertas de permanencia',
   },
+  [FolderTab.USUARIOS]: {
+    title: 'Gestión de Usuarios',
+    shortLabel: 'Usuarios',
+    subtitle: 'Administración de cuentas, roles y accesos de almacén',
+  },
 };
 
 export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [managedProfile, setManagedProfile] = useState<ManagedUserRecord | null>(null);
+  const [profileResolved, setProfileResolved] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [bottles, setBottles] = useState<BottleRecord[]>([]);
@@ -148,6 +170,10 @@ export default function App() {
   const [returnTarget, setReturnTarget] = useState<BottleRecord | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<BottleRecord | null>(null);
   const [pdfModalOpen, setPdfModalOpen] = useState(false);
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
+  const [attachmentsTarget, setAttachmentsTarget] = useState<BottleRecord | null>(null);
+  const [movementsActivated, setMovementsActivated] = useState(false);
+  const adjuntosCacheRef = useRef<Map<string, BottleAdjuntoRecord[]>>(new Map());
   const [exporting, setExporting] = useState(false);
   const [seeding, setSeeding] = useState(false);
 
@@ -170,33 +196,58 @@ export default function App() {
       setAuthReady(true);
       if (!nextUser) {
         setIsAdmin(false);
+        setManagedProfile(null);
+        setProfileResolved(true);
+        setChangePasswordOpen(false);
+        setAttachmentsTarget(null);
+        setMovementsActivated(false);
+        adjuntosCacheRef.current.clear();
         setBottles([]);
         setMovements([]);
         setCustomProviders([]);
         setSelectedIds(new Set());
+      } else {
+        setProfileResolved(false);
       }
     });
     return unsub;
   }, []);
 
-  // Resolve admin status & user settings
+  const isPrimaryAdmin = isPrimaryAdminEmail(user?.email, Boolean(user?.emailVerified));
+
+  // Resolve managed profile, active flag, admin status & user settings
   useEffect(() => {
     if (!authReady || !user) return;
     let active = true;
 
-    const emailMatch =
-      user.emailVerified &&
-      (user.email ?? '').toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
+    const primaryMatch = isPrimaryAdminEmail(user.email, user.emailVerified);
 
     void (async () => {
-      let adminFlag = emailMatch;
+      const profile = await getMyManagedProfile(user.uid);
+      if (!active) return;
+
+      // Block deactivated accounts immediately (never lock out primary admins)
+      if (profile && !profile.active && !primaryMatch) {
+        setAuthError(
+          'Tu cuenta ha sido desactivada por el administrador. Comunícate con el jefe de almacén.',
+        );
+        await signOut(auth);
+        return;
+      }
+
+      setManagedProfile(profile);
+
+      let adminFlag = primaryMatch || profile?.role === UserRole.ADMINISTRADOR;
       if (!adminFlag && user.emailVerified) {
         adminFlag = await checkIsAdminRecord(user.uid);
       }
       if (!active) return;
-      setIsAdmin(adminFlag);
 
-      if (user.emailVerified) {
+      setIsAdmin(adminFlag);
+      setProfileResolved(true);
+
+      const canLoadSettings = user.emailVerified || Boolean(profile?.active);
+      if (canLoadSettings) {
         try {
           const provs = await loadCustomProviders(user.uid);
           if (active) setCustomProviders(provs);
@@ -211,19 +262,29 @@ export default function App() {
     };
   }, [authReady, user]);
 
+  // Keep non-primary admins off the user management view
+  useEffect(() => {
+    if (!isPrimaryAdmin && activeFolder === FolderTab.USUARIOS) {
+      setActiveFolder(FolderTab.MALVINAS);
+    }
+  }, [isPrimaryAdmin, activeFolder]);
+
   // Live Firestore subscription
   const uid = user?.uid ?? null;
   const emailVerified = user?.emailVerified ?? false;
+  const isActiveManaged = managedProfile?.active === true;
+  const canAccessWarehouse = emailVerified || isActiveManaged;
+  const hasSharedWarehouseAccess = isAdmin || isActiveManaged;
 
   useEffect(() => {
-    if (!authReady || !uid || !emailVerified) return;
+    if (!authReady || !uid || !profileResolved || !canAccessWarehouse) return;
 
     setDataLoading(true);
     setDataError(null);
 
     const unsubscribe = subscribeBottles(
       uid,
-      isAdmin,
+      hasSharedWarehouseAccess,
       (records) => {
         setBottles(records);
         setDataLoading(false);
@@ -249,19 +310,28 @@ export default function App() {
     );
 
     return unsubscribe;
-  }, [authReady, uid, emailVerified, isAdmin]);
+  }, [authReady, uid, profileResolved, canAccessWarehouse, hasSharedWarehouseAccess]);
 
-  // Live Firestore movements history subscription
+  // Activate movements history subscription lazily only when user opens Consolidado General
   useEffect(() => {
-    if (!authReady || !uid || !emailVerified) return;
+    if (activeFolder === FolderTab.CONSOLIDADO && !movementsActivated) {
+      setMovementsActivated(true);
+    }
+  }, [activeFolder, movementsActivated]);
+
+  // Live Firestore movements history subscription (single persistent-cache backed listener)
+  useEffect(() => {
+    if (!authReady || !uid || !profileResolved || !canAccessWarehouse || !movementsActivated) {
+      return;
+    }
     const unsub = subscribeMovements(
       uid,
-      isAdmin,
+      hasSharedWarehouseAccess,
       (records) => setMovements(records),
       (err) => console.warn('No se pudo cargar historial de movimientos:', err),
     );
     return unsub;
-  }, [authReady, uid, emailVerified, isAdmin]);
+  }, [authReady, uid, profileResolved, canAccessWarehouse, hasSharedWarehouseAccess, movementsActivated]);
 
   const providerOptions = useMemo(() => {
     const merged = new Set<string>([...DEFAULT_PROVIDERS, ...customProviders]);
@@ -283,6 +353,7 @@ export default function App() {
       [FolderTab.PUCALLPA]: bottles.filter((b) => b.ubicacion === UbicacionType.PUCALLPA).length,
       [FolderTab.CONSOLIDADO]: bottles.length,
       [FolderTab.GERENCIAL]: bottles.length,
+      [FolderTab.USUARIOS]: 0,
     }),
     [bottles],
   );
@@ -293,6 +364,7 @@ export default function App() {
       if (
         activeFolder !== FolderTab.CONSOLIDADO &&
         activeFolder !== FolderTab.GERENCIAL &&
+        activeFolder !== FolderTab.USUARIOS &&
         b.ubicacion !== (activeFolder as unknown as UbicacionType)
       ) {
         return false;
@@ -333,7 +405,7 @@ export default function App() {
     setStateFilter('ALL');
   };
 
-  const handleSignIn = async () => {
+  const handleSignInGoogle = async () => {
     setAuthError(null);
     try {
       await signInWithPopup(auth, googleProvider);
@@ -344,7 +416,17 @@ export default function App() {
     }
   };
 
+  const handleSignInEmail = async (emailInput: string, passwordInput: string) => {
+    setAuthError(null);
+    try {
+      await signInWithEmailAndPassword(auth, emailInput, passwordInput);
+    } catch (err) {
+      setAuthError(getAuthLoginErrorMessage(err));
+    }
+  };
+
   const handleSignOut = async () => {
+    setAuthError(null);
     await signOut(auth);
   };
 
@@ -515,6 +597,23 @@ export default function App() {
     data: { grNumero: string; documentoUrl: string; fotoData: string; observaciones: string },
   ) => {
     if (!user) return;
+    // Save heavy photo/PDF/link inside dedicated on-demand subcollection (/bottles/{id}/adjuntos)
+    const isImage = Boolean(data.fotoData);
+    await saveBottleAdjunto(user.uid, {
+      bottleId: bottle.id,
+      numBot: bottle.numBot,
+      tipoArchivo: isImage ? 'IMAGE' : 'URL',
+      nombreArchivo: isImage ? `foto_${bottle.numBot.toLowerCase()}.jpg` : 'enlace_drive',
+      mimeType: isImage ? 'image/jpeg' : 'text/uri-list',
+      sizeBytes: isImage ? estimateDataUrlBytes(data.fotoData) : 0,
+      grNumero: data.grNumero,
+      documentoUrl: data.documentoUrl,
+      dataUrl: data.fotoData,
+      observaciones: data.observaciones,
+    });
+    adjuntosCacheRef.current.delete(bottle.id);
+
+    // Log lightweight movement entry without embedding heavy base64 image data
     await recordMovement(user.uid, {
       bottleId: bottle.id,
       numBot: bottle.numBot,
@@ -525,10 +624,36 @@ export default function App() {
       estadoCarga: bottle.estadoCarga,
       grNumero: data.grNumero,
       documentoUrl: data.documentoUrl,
-      fotoData: data.fotoData,
-      observaciones: data.observaciones,
+      fotoData: '',
+      observaciones: data.observaciones || 'Adjunto guardado en subcolección bajo demanda',
     });
     showToast('success', `Guía / foto guardada para ${bottle.numBot}.`);
+  };
+
+  const handleAdjuntoSavedFromModal = async (
+    bottle: BottleRecord,
+    info: { grNumero: string; tipoArchivo: AdjuntoFileType; documentoUrl: string; nombreArchivo: string },
+  ) => {
+    if (!user) return;
+    // Lightweight metadata record only — zero base64 payload in main movements list
+    await recordMovement(user.uid, {
+      bottleId: bottle.id,
+      numBot: bottle.numBot,
+      descripcionGas: bottle.descripcionGas,
+      tipo: MovementType.ADJUNTOS,
+      ubicacionOrigen: bottle.ubicacion,
+      ubicacionDestino: bottle.ubicacion,
+      estadoCarga: bottle.estadoCarga,
+      grNumero: info.grNumero,
+      documentoUrl: info.documentoUrl,
+      fotoData: '',
+      observaciones:
+        info.tipoArchivo === 'URL'
+          ? 'Enlace externo de Guía registrado'
+          : info.tipoArchivo === 'PDF'
+            ? `PDF adjunto: ${info.nombreArchivo}`
+            : `Foto comprimida adjunta: ${info.nombreArchivo}`,
+    });
   };
 
   const handleUpdateMovementAttachments = async (
@@ -582,20 +707,37 @@ export default function App() {
   }
 
   if (!user) {
-    return <LoginView onSignIn={handleSignIn} errorMessage={authError} />;
+    return (
+      <LoginView
+        onSignInGoogle={handleSignInGoogle}
+        onSignInEmail={handleSignInEmail}
+        errorMessage={authError}
+      />
+    );
   }
 
-  if (!user.emailVerified) {
+  if (!profileResolved) {
+    return (
+      <div className="min-h-screen bg-[#F4F6F9] flex items-center justify-center">
+        <div className="flex items-center gap-3 text-sm font-medium text-[#0B2545]">
+          <Loader2 className="w-5 h-5 animate-spin" />
+          Validando perfil y permisos de acceso...
+        </div>
+      </div>
+    );
+  }
+
+  if (!canAccessWarehouse) {
     return (
       <div className="min-h-screen bg-[#F4F6F9] flex items-center justify-center p-6">
         <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-8 text-center">
           <AlertCircle className="w-8 h-8 text-amber-600 mx-auto mb-3" />
           <h1 className="text-lg font-bold text-[#0B2545] mb-2">
-            Correo no verificado
+            Cuenta sin acceso autorizado
           </h1>
           <p className="text-sm text-slate-600 mb-6">
-            Por seguridad, debes iniciar sesión con una cuenta de Google con correo verificado para
-            acceder al almacén.
+            Tu correo aún no está verificado ni vinculado a una cuenta activa del almacén. Ingresa
+            con Google o solicita al administrador que habilite tu usuario.
           </p>
           <button
             type="button"
@@ -657,7 +799,9 @@ export default function App() {
     .filter(Boolean)
     .join(' · ');
 
-  const userInitial = (user.displayName || user.email || 'S').charAt(0).toUpperCase();
+  const displayUserName =
+    managedProfile?.fullName || user.displayName || 'Operador SEPCON';
+  const userInitial = (displayUserName || user.email || 'S').charAt(0).toUpperCase();
 
   return (
     <div className="min-h-screen flex bg-[#F4F6F9]">
@@ -795,31 +939,67 @@ export default function App() {
                   <span>Restaurar Respaldo</span>
                 </button>
               </div>
+
+              {isPrimaryAdmin && (
+                <div className="pt-2 mt-2 border-t border-white/10">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveFolder(FolderTab.USUARIOS);
+                      setSelectedIds(new Set());
+                      setSidebarOpen(false);
+                    }}
+                    className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                      activeFolder === FolderTab.USUARIOS
+                        ? 'bg-white text-[#0B2545]'
+                        : 'text-amber-200 hover:bg-white/10 hover:text-white'
+                    }`}
+                  >
+                    <Users className="w-4 h-4 shrink-0" />
+                    <span>Gestión de Usuarios</span>
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>
 
         {/* User Footer */}
-        <div className="p-4 border-t border-white/10">
-          <div className="flex items-center gap-3 mb-3">
+        <div className="p-4 border-t border-white/10 space-y-2.5">
+          <div className="flex items-center gap-3">
             <div className="w-8 h-8 rounded-full bg-white/15 text-white text-xs font-bold flex items-center justify-center shrink-0">
               {userInitial}
             </div>
             <div className="min-w-0 flex-1">
               <div className="text-xs font-semibold text-white truncate">
-                {user.displayName || 'Operador SEPCON'}
+                {displayUserName}
               </div>
               <div className="text-[11px] text-sky-200/80 truncate">{user.email}</div>
+              {managedProfile && (
+                <div className="text-[10px] text-amber-200/90 truncate">
+                  {managedProfile.cargo} · {managedProfile.sede}
+                </div>
+              )}
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => void handleSignOut()}
-            className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-medium text-white transition-colors cursor-pointer"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            Cerrar sesión
-          </button>
+          <div className="grid grid-cols-1 gap-1.5">
+            <button
+              type="button"
+              onClick={() => setChangePasswordOpen(true)}
+              className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-sky-900/60 border border-white/15 hover:bg-sky-800/70 text-xs font-medium text-sky-100 transition-colors cursor-pointer"
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              Cambiar Contraseña
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-medium text-white transition-colors cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              Cerrar sesión
+            </button>
+          </div>
         </div>
       </aside>
 
@@ -848,48 +1028,55 @@ export default function App() {
             </div>
           )}
 
-          {/* Real-Time Summary Dashboard (shown on operational folders) */}
-          {activeFolder !== FolderTab.GERENCIAL && (
-            <SummaryDashboard
-              bottles={bottles}
-              activeGasFilter={gasFilter}
-              onSelectGasFilter={setGasFilter}
+          {activeFolder === FolderTab.USUARIOS && isPrimaryAdmin ? (
+            <UserManagementView
+              currentAdminUid={user.uid}
+              onNotify={showToast}
             />
-          )}
+          ) : (
+            <>
+              {/* Real-Time Summary Dashboard (shown on operational folders) */}
+              {activeFolder !== FolderTab.GERENCIAL && (
+                <SummaryDashboard
+                  bottles={bottles}
+                  activeGasFilter={gasFilter}
+                  onSelectGasFilter={setGasFilter}
+                />
+              )}
 
-          {/* Folder Tabs (Mobile & Quick Switch) */}
-          <div className="flex items-center gap-1 p-1 bg-white border border-slate-200 rounded-xl overflow-x-auto">
-            {navItems.map(({ tab, label, count }) => {
-              const active = activeFolder === tab;
-              return (
-                <button
-                  key={tab}
-                  type="button"
-                  onClick={() => {
-                    setActiveFolder(tab);
-                    setSelectedIds(new Set());
-                  }}
-                  className={`flex-1 min-w-fit inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                    active
-                      ? 'bg-[#0B2545] text-white'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-[#0B2545]'
-                  }`}
-                >
-                  <span>{label}</span>
-                  <span
-                    className={`font-mono text-[11px] tabular-nums ${
-                      active ? 'text-sky-200' : 'text-slate-400'
-                    }`}
-                  >
-                    {count}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+              {/* Folder Tabs (Mobile & Quick Switch) */}
+              <div className="flex items-center gap-1 p-1 bg-white border border-slate-200 rounded-xl overflow-x-auto">
+                {navItems.map(({ tab, label, count }) => {
+                  const active = activeFolder === tab;
+                  return (
+                    <button
+                      key={tab}
+                      type="button"
+                      onClick={() => {
+                        setActiveFolder(tab);
+                        setSelectedIds(new Set());
+                      }}
+                      className={`flex-1 min-w-fit inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                        active
+                          ? 'bg-[#0B2545] text-white'
+                          : 'text-slate-600 hover:bg-slate-100 hover:text-[#0B2545]'
+                      }`}
+                    >
+                      <span>{label}</span>
+                      <span
+                        className={`font-mono text-[11px] tabular-nums ${
+                          active ? 'text-sky-200' : 'text-slate-400'
+                        }`}
+                      >
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
 
-          {/* Search & Quick Filters Toolbar */}
-          <div className="bg-white border border-slate-200 rounded-xl p-3.5 flex flex-col xl:flex-row xl:items-center gap-3">
+              {/* Search & Quick Filters Toolbar */}
+              <div className="bg-white border border-slate-200 rounded-xl p-3.5 flex flex-col xl:flex-row xl:items-center gap-3">
             <div className="relative flex-1 min-w-0">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
@@ -1093,6 +1280,7 @@ export default function App() {
                 onToggleSelectAll={handleToggleSelectAll}
                 onDispatchSingle={(bottle) => setDispatchTargets([bottle])}
                 onReturnToMalvinas={(bottle) => setReturnTarget(bottle)}
+                onOpenAttachments={(bottle) => setAttachmentsTarget(bottle)}
                 onEdit={(bottle) => {
                   setEditingBottle(bottle);
                   setBottleModalOpen(true);
@@ -1105,12 +1293,15 @@ export default function App() {
                   <MovementHistoryPanel
                     bottles={bottles}
                     movements={movements}
+                    onOpenBottleAttachments={(bottle) => setAttachmentsTarget(bottle)}
                     onCreateAttachmentRecord={handleCreateAttachmentRecord}
                     onUpdateMovementAttachments={handleUpdateMovementAttachments}
                   />
                 </div>
               )}
             </div>
+          )}
+            </>
           )}
         </main>
       </div>
@@ -1179,6 +1370,22 @@ export default function App() {
         onConfirm={async () => {
           await handleConfirmDelete();
         }}
+      />
+
+      <ChangePasswordModal
+        open={changePasswordOpen}
+        user={user}
+        onClose={() => setChangePasswordOpen(false)}
+        onSuccess={(message) => showToast('success', message)}
+      />
+
+      <BottleAttachmentsModal
+        bottle={attachmentsTarget}
+        currentUserId={user.uid}
+        cacheRef={adjuntosCacheRef}
+        onClose={() => setAttachmentsTarget(null)}
+        onNotify={showToast}
+        onAttachmentSaved={handleAdjuntoSavedFromModal}
       />
 
       {/* Toast Notification */}

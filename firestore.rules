@@ -1,0 +1,358 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Global hardened helper primitives
+    // ------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified()
+        && request.auth.token.email == 'aninetorres351@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin()
+        || (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isValidOptionalString(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isValidNonEmptyString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidUrlOrEmpty(val, maxLen) {
+      return val is string
+        && val.size() <= maxLen
+        && (val == '' || val.matches('^https?://.*'));
+    }
+
+    function isValidFotoOrEmpty(val) {
+      return val is string
+        && val.size() <= 140000
+        && (
+          val == ''
+          || val.matches('^https?://.*')
+          || val.matches('^data:image/(jpeg|jpg|png|webp);base64,.*')
+        );
+    }
+
+    // ------------------------------------------------------------------
+    // Domain validation blueprint: Bottle
+    // Synced verbatim with firebase-blueprint.json
+    // ------------------------------------------------------------------
+    function hasExactBottleKeys(data) {
+      let keys = [
+        'item',
+        'grIngresoProveedor',
+        'fechaIngresoObra',
+        'grIngresoObra',
+        'centroCosto',
+        'pedido',
+        'descripcionGas',
+        'numBot',
+        'propietario',
+        'condicionProveedor',
+        'estadoCarga',
+        'ubicacion',
+        'grSalidaMalvinas',
+        'fechaDespacho',
+        'observaciones',
+        'ownerId',
+        'createdAt',
+        'updatedAt'
+      ];
+      return data.keys().hasAll(keys) && data.keys().hasOnly(keys);
+    }
+
+    function isValidBottle(data) {
+      return hasExactBottleKeys(data)
+        && data.item is int
+        && data.item >= 1
+        && data.item <= 1000000
+        && isValidOptionalString(data.grIngresoProveedor, 60)
+        && data.fechaIngresoObra is string
+        && data.fechaIngresoObra.size() == 10
+        && data.fechaIngresoObra.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && isValidOptionalString(data.grIngresoObra, 60)
+        && isValidOptionalString(data.centroCosto, 40)
+        && isValidOptionalString(data.pedido, 60)
+        && data.descripcionGas in ['ARGON', 'NITROGENO', 'ACETILENO', 'OXIGENO']
+        && isValidNonEmptyString(data.numBot, 1, 50)
+        && data.numBot.matches('^[a-zA-Z0-9\\-_./ ]+$')
+        && data.propietario in ['ALQUILADO', 'PRESTADO', 'SEPCON']
+        && isValidNonEmptyString(data.condicionProveedor, 1, 60)
+        && data.estadoCarga in ['LLENO', 'VACÍO']
+        && data.ubicacion in ['MALVINAS', 'LIMA', 'PUCALLPA']
+        && isValidOptionalString(data.grSalidaMalvinas, 60)
+        && (
+          (data.ubicacion == 'MALVINAS' && data.fechaDespacho == null)
+          || (
+            data.ubicacion in ['LIMA', 'PUCALLPA']
+            && data.fechaDespacho is timestamp
+            && data.grSalidaMalvinas.size() >= 1
+          )
+        )
+        && isValidOptionalString(data.observaciones, 300)
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isDispatchAction() {
+      return existing().ubicacion == 'MALVINAS'
+        && incoming().ubicacion in ['LIMA', 'PUCALLPA']
+        && incoming().grSalidaMalvinas.size() >= 1
+        && incoming().fechaDespacho == request.time
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'ubicacion',
+          'grSalidaMalvinas',
+          'estadoCarga',
+          'fechaDespacho',
+          'observaciones',
+          'updatedAt'
+        ]);
+    }
+
+    function isReturnToMalvinasAction() {
+      return existing().ubicacion in ['LIMA', 'PUCALLPA']
+        && incoming().ubicacion == 'MALVINAS'
+        && incoming().grSalidaMalvinas == ''
+        && incoming().fechaDespacho == null
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'ubicacion',
+          'grSalidaMalvinas',
+          'estadoCarga',
+          'fechaDespacho',
+          'observaciones',
+          'updatedAt'
+        ]);
+    }
+
+    function isEditDetailsAction() {
+      return incoming().ubicacion == existing().ubicacion
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().item == existing().item
+        && incoming().fechaDespacho == existing().fechaDespacho
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'grIngresoProveedor',
+          'fechaIngresoObra',
+          'grIngresoObra',
+          'centroCosto',
+          'pedido',
+          'descripcionGas',
+          'numBot',
+          'propietario',
+          'condicionProveedor',
+          'estadoCarga',
+          'grSalidaMalvinas',
+          'observaciones',
+          'updatedAt'
+        ]);
+    }
+
+    // ------------------------------------------------------------------
+    // Domain validation blueprint: Movement
+    // ------------------------------------------------------------------
+    function hasExactMovementKeys(data) {
+      let keys = [
+        'bottleId',
+        'numBot',
+        'descripcionGas',
+        'tipo',
+        'ubicacionOrigen',
+        'ubicacionDestino',
+        'estadoCarga',
+        'grNumero',
+        'documentoUrl',
+        'fotoData',
+        'observaciones',
+        'ownerId',
+        'createdAt'
+      ];
+      return data.keys().hasAll(keys) && data.keys().hasOnly(keys);
+    }
+
+    function isValidMovement(data) {
+      return hasExactMovementKeys(data)
+        && isValidId(data.bottleId)
+        && isValidNonEmptyString(data.numBot, 1, 50)
+        && data.descripcionGas in ['ARGON', 'NITROGENO', 'ACETILENO', 'OXIGENO']
+        && data.tipo in ['INGRESO', 'DESPACHO', 'REINGRESO', 'EDICION', 'ADJUNTOS']
+        && isValidOptionalString(data.ubicacionOrigen, 20)
+        && data.ubicacionDestino in ['MALVINAS', 'LIMA', 'PUCALLPA']
+        && data.estadoCarga in ['LLENO', 'VACÍO']
+        && isValidOptionalString(data.grNumero, 60)
+        && isValidUrlOrEmpty(data.documentoUrl, 500)
+        && isValidFotoOrEmpty(data.fotoData)
+        && isValidOptionalString(data.observaciones, 300)
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp;
+    }
+
+    // ------------------------------------------------------------------
+    // Domain validation blueprint: UserSettings
+    // ------------------------------------------------------------------
+    function isValidSettings(data, userId) {
+      let keys = ['ownerId', 'customProviders', 'updatedAt'];
+      return data.keys().hasAll(keys)
+        && data.keys().hasOnly(keys)
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.customProviders is list
+        && data.customProviders.size() <= 20
+        && (
+          data.customProviders.size() == 0
+          || (
+            data.customProviders[0] is string
+            && data.customProviders[0].size() >= 1
+            && data.customProviders[0].size() <= 60
+          )
+        )
+        && data.updatedAt == request.time;
+    }
+
+    // ------------------------------------------------------------------
+    // Collection: /bottles/{bottleId}
+    // ------------------------------------------------------------------
+    match /bottles/{bottleId} {
+      allow get: if isVerified()
+        && isValidId(bottleId)
+        && (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow list: if isVerified()
+        && (resource.data.ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isVerified()
+        && isValidId(bottleId)
+        && isValidBottle(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          incoming().ubicacion == 'MALVINAS'
+          || incoming().fechaDespacho == request.time
+        );
+
+      allow update: if isVerified()
+        && isValidId(bottleId)
+        && isValidBottle(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().item == existing().item
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && (
+          isDispatchAction()
+          || isReturnToMalvinasAction()
+          || isEditDetailsAction()
+          || (isAdmin() && incoming().updatedAt == request.time)
+        );
+
+      allow delete: if isVerified()
+        && isValidId(bottleId)
+        && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // ------------------------------------------------------------------
+    // Collection: /movements/{movementId}
+    // ------------------------------------------------------------------
+    match /movements/{movementId} {
+      allow get: if isVerified()
+        && isValidId(movementId)
+        && (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow list: if isVerified()
+        && (resource.data.ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isVerified()
+        && isValidId(movementId)
+        && isValidMovement(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(movementId)
+        && isValidMovement(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().bottleId == existing().bottleId
+        && incoming().createdAt == existing().createdAt
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'grNumero',
+          'documentoUrl',
+          'fotoData',
+          'observaciones'
+        ]);
+
+      allow delete: if isVerified()
+        && isValidId(movementId)
+        && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // ------------------------------------------------------------------
+    // Collection: /settings/{userId}
+    // ------------------------------------------------------------------
+    match /settings/{userId} {
+      allow get: if isVerified()
+        && isValidId(userId)
+        && request.auth.uid == userId;
+
+      allow create: if isVerified()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidSettings(incoming(), userId);
+
+      allow update: if isVerified()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidSettings(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().diff(existing()).affectedKeys().hasOnly(['customProviders', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Collection: /admins/{adminId}
+    // Read-only for self/admin; managed strictly outside client SDK
+    // ------------------------------------------------------------------
+    match /admins/{adminId} {
+      allow get: if isVerified()
+        && isValidId(adminId)
+        && (request.auth.uid == adminId || isAdmin());
+      allow list, create, update, delete: if false;
+    }
+  }
+}

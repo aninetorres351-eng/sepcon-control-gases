@@ -1,0 +1,6 @@
+{
+  "name": "SEPCON - Control de Botellas de Gases",
+  "description": "Sistema corporativo de control de inventario, ingresos a Almacén Malvinas, despachos a Lima y Pucallpa y exportación Excel para botellas de gases industriales de SEPCON.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

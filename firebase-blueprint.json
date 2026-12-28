@@ -1,0 +1,273 @@
+{
+  "entities": {
+    "Bottle": {
+      "title": "Bottle",
+      "description": "Registro individual de botella de gas industrial controlada por SEPCON entre Malvinas, Lima y Pucallpa.",
+      "type": "object",
+      "properties": {
+        "item": {
+          "type": "number",
+          "description": "Número correlativo automático del inventario."
+        },
+        "grIngresoProveedor": {
+          "type": "string",
+          "description": "Guía de remisión de ingreso del proveedor.",
+          "maxLength": 60
+        },
+        "fechaIngresoObra": {
+          "type": "string",
+          "description": "Fecha de ingreso a obra en formato YYYY-MM-DD.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "grIngresoObra": {
+          "type": "string",
+          "description": "Guía de remisión de ingreso a obra.",
+          "maxLength": 60
+        },
+        "centroCosto": {
+          "type": "string",
+          "description": "Código del centro de costo (ej. 4000, 4000.03, 4000.04).",
+          "maxLength": 40
+        },
+        "pedido": {
+          "type": "string",
+          "description": "Número de pedido u orden de compra.",
+          "maxLength": 60
+        },
+        "descripcionGas": {
+          "type": "string",
+          "description": "Tipo de gas contenido en la botella.",
+          "enum": ["ARGON", "NITROGENO", "ACETILENO", "OXIGENO"]
+        },
+        "numBot": {
+          "type": "string",
+          "description": "Código único de serie de la botella (NUM_BOT).",
+          "minLength": 1,
+          "maxLength": 50,
+          "pattern": "^[a-zA-Z0-9\\-_./ ]+$"
+        },
+        "propietario": {
+          "type": "string",
+          "description": "Régimen de propiedad de la botella.",
+          "enum": ["ALQUILADO", "PRESTADO", "SEPCON"]
+        },
+        "condicionProveedor": {
+          "type": "string",
+          "description": "Proveedor o condición de la botella (AIR PRODUCTS, LINDE, AID, SEPCON u otro).",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "estadoCarga": {
+          "type": "string",
+          "description": "Estado actual de carga de la botella.",
+          "enum": ["LLENO", "VACÍO"]
+        },
+        "ubicacion": {
+          "type": "string",
+          "description": "Carpeta o ubicación actual de la botella.",
+          "enum": ["MALVINAS", "LIMA", "PUCALLPA"]
+        },
+        "grSalidaMalvinas": {
+          "type": "string",
+          "description": "Guía de remisión de salida desde Almacén Malvinas.",
+          "maxLength": 60
+        },
+        "fechaDespacho": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca de tiempo automática del servidor al despachar a Lima o Pucallpa (null si está en Malvinas)."
+        },
+        "observaciones": {
+          "type": "string",
+          "description": "Notas operativas opcionales.",
+          "maxLength": 300
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "UID del operador que registró la botella.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca de tiempo de creación del servidor."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca de tiempo de última actualización del servidor."
+        }
+      },
+      "required": [
+        "item",
+        "grIngresoProveedor",
+        "fechaIngresoObra",
+        "grIngresoObra",
+        "centroCosto",
+        "pedido",
+        "descripcionGas",
+        "numBot",
+        "propietario",
+        "condicionProveedor",
+        "estadoCarga",
+        "ubicacion",
+        "grSalidaMalvinas",
+        "fechaDespacho",
+        "observaciones",
+        "ownerId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Movement": {
+      "title": "Movement",
+      "description": "Historial trazable de movimientos (ingreso, despacho, reingreso, edición) con enlaces a Guías de Remisión y foto comprimida opcional.",
+      "type": "object",
+      "properties": {
+        "bottleId": {
+          "type": "string",
+          "description": "ID del documento de la botella asociada.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "numBot": {
+          "type": "string",
+          "description": "Código de serie de la botella.",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "descripcionGas": {
+          "type": "string",
+          "description": "Tipo de gas al momento del movimiento.",
+          "enum": ["ARGON", "NITROGENO", "ACETILENO", "OXIGENO"]
+        },
+        "tipo": {
+          "type": "string",
+          "description": "Tipo de evento registrado.",
+          "enum": ["INGRESO", "DESPACHO", "REINGRESO", "EDICION", "ADJUNTOS"]
+        },
+        "ubicacionOrigen": {
+          "type": "string",
+          "description": "Ubicación previa o vacío en ingresos.",
+          "maxLength": 20
+        },
+        "ubicacionDestino": {
+          "type": "string",
+          "description": "Ubicación resultante.",
+          "enum": ["MALVINAS", "LIMA", "PUCALLPA"]
+        },
+        "estadoCarga": {
+          "type": "string",
+          "description": "Estado de carga registrado en el movimiento.",
+          "enum": ["LLENO", "VACÍO"]
+        },
+        "grNumero": {
+          "type": "string",
+          "description": "Número de Guía de Remisión asociada.",
+          "maxLength": 60
+        },
+        "documentoUrl": {
+          "type": "string",
+          "description": "Enlace externo HTTPS/HTTP a la Guía de Remisión digitalizada.",
+          "maxLength": 500
+        },
+        "fotoData": {
+          "type": "string",
+          "description": "Imagen comprimida en JPEG data URL o enlace directo (opcional, límite 140 KB).",
+          "maxLength": 140000
+        },
+        "observaciones": {
+          "type": "string",
+          "description": "Detalle operativo del movimiento.",
+          "maxLength": 300
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "UID del operador que registró el evento.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca de tiempo automática del servidor."
+        }
+      },
+      "required": [
+        "bottleId",
+        "numBot",
+        "descripcionGas",
+        "tipo",
+        "ubicacionOrigen",
+        "ubicacionDestino",
+        "estadoCarga",
+        "grNumero",
+        "documentoUrl",
+        "fotoData",
+        "observaciones",
+        "ownerId",
+        "createdAt"
+      ]
+    },
+    "UserSettings": {
+      "title": "UserSettings",
+      "description": "Preferencias del operador, incluyendo proveedores personalizados para el selector editable.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID del usuario propietario.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customProviders": {
+          "type": "array",
+          "description": "Lista acotada de proveedores adicionales definidos por el usuario (máximo 20)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca de tiempo de última actualización del servidor."
+        }
+      },
+      "required": ["ownerId", "customProviders", "updatedAt"]
+    },
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Documento marcador de rol administrador (solo lectura verificada; escritura exclusiva por consola).",
+      "type": "object",
+      "properties": {
+        "active": {
+          "type": "boolean",
+          "description": "Indica si el rol de administrador está activo."
+        }
+      },
+      "required": ["active"]
+    }
+  },
+  "firestore": {
+    "/bottles/{bottleId}": {
+      "schema": { "$ref": "#/entities/Bottle" },
+      "description": "Inventario maestro de botellas de gases en Malvinas, Lima y Pucallpa."
+    },
+    "/movements/{movementId}": {
+      "schema": { "$ref": "#/entities/Movement" },
+      "description": "Historial trazable de movimientos con enlaces a Guías de Remisión y fotos adjuntas."
+    },
+    "/settings/{userId}": {
+      "schema": { "$ref": "#/entities/UserSettings" },
+      "description": "Configuración personal del operador (proveedores editables)."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Registro de administradores autorizados del almacén."
+    }
+  }
+}
